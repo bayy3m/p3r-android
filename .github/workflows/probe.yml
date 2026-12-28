@@ -73,7 +73,7 @@ jobs:
           target_link_libraries(probe bypass android log dl)
           add_library(hook_impl SHARED ${ADT}/src/hook/hook_impl.cpp ${R}/android/host/adreno_binder_compat.c)
           target_include_directories(hook_impl PRIVATE ${ADT}/include)
-          target_link_options(hook_impl PRIVATE -Wl,-z,global)
+          target_link_options(hook_impl PRIVATE -Wl,-z,global -Wl,--exclude-libs,ALL)
           set_target_properties(hook_impl PROPERTIES CXX_VISIBILITY_PRESET hidden)
           target_link_libraries(hook_impl bypass android log dl)
           add_library(main_hook SHARED ${ADT}/src/hook/main_hook.c)
@@ -233,7 +233,7 @@ jobs:
               own.mkdirs();
               File alt = new File(own, "libvulkan_freedreno.so");
               if (alt.isFile()) Files.copy(alt.toPath(), new File(drv, alt.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
-              Files.write(out.toPath(), ("Probe v2, driver: " + (alt.isFile() ? "folder driver/, " + alt.length() + " byte" : "27.0.0-R4") + "\n").getBytes(), StandardOpenOption.APPEND);
+              Files.write(out.toPath(), ("Probe v3, driver: " + (alt.isFile() ? "folder driver/, " + alt.length() + " byte" : "27.0.0-R4") + "\n").getBytes(), StandardOpenOption.APPEND);
               System.loadLibrary("probe");
               run(out.getPath(), getApplicationInfo().nativeLibraryDir + "/", drv.getPath() + "/", getCacheDir().getPath() + "/");
               view.setText(read(out));
@@ -246,6 +246,14 @@ jobs:
           yes | "$sdk" --licenses >/dev/null || true
           "$sdk" "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
           legacy/android/app/gradlew -p probe assembleDebug --no-daemon
+      - name: Pastikan simbol linker tidak diekspor
+        run: |
+          so=$(find probe/build -name libhook_impl.so -path '*arm64*' | head -1)
+          test -n "$so"
+          re="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$re" --dyn-syms -W "$so" > syms.txt
+          if grep -E ' android_get_exported_namespace$' syms.txt; then exit 1; fi
+          grep -q hook_android_dlopen_ext syms.txt
       - uses: actions/upload-artifact@v5
         with:
           name: p3r-probe-apk
