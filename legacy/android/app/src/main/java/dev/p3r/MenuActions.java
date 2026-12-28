@@ -45,7 +45,7 @@ final class MenuActions {
 
     /** What is read from files: once a menu, and after anything that may change it. */
     private void readPhone() {
-        phone = new Facts().phone(game, game.session.card).screen(game, game.getDisplay()).toString();
+        phone = new Facts().phone(game, game.session.card).screen(game, game.getWindowManager().getDefaultDisplay()).toString();
     }
 
     private String facts() {

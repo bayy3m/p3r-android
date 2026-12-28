@@ -271,7 +271,7 @@ public final class Stage {
         Screen(Display d) {
             super(game, d);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the game keeps the controller
-            getWindow().setDecorFitsSystemWindows(false);
+            if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
             board = new Board(getContext(), files, pack, gameFile);
             board.setBackgroundColor(GROUND);
         }

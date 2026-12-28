@@ -5,7 +5,7 @@ export CMAKE_BIN="$(ls -d "$ANDROID_HOME"/cmake/*/bin | head -1)"
 export LLVM_BIN="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin)"
 export CARGO="$(rustup which cargo)"
 export PATH="$(dirname "$CARGO"):$PATH"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LLVM_BIN/aarch64-linux-android33-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LLVM_BIN/aarch64-linux-android29-clang"
 # no folder of this machine in the libraries (the sources of crates name theirs in panics)
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/device-test.sh"

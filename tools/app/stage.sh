@@ -18,7 +18,7 @@ for l in "build/$(basename "$PWD")"/lib{nxhost,nxadreno,hook_impl,main_hook}.so 
 done
 cp $tables/*.tsv $assets/p3r/profile/
 cp $tables/plans/*.plan $assets/p3r/plans/
-cp translations/*.bin $assets/p3r/translations/
+cp translations/README.md $assets/p3r/translations/
 cp translations/README.md $assets/licenses/Vietnamese-translation.txt
 cp legacy/dm/third_party/fonts/{NotoSans-Regular-subset.ttf,nintendo_ext.ttf,OFL.txt} $assets/fonts/
 cp -R "$bloodframe"/assets/. $assets/

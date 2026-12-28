@@ -106,6 +106,10 @@ public final class StartActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            if (focus) ScreenMode.hideBars29(getWindow());
+            return;
+        }
         WindowInsetsController bars = getWindow().getInsetsController();
         if (!focus || bars == null) return;
         bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -265,7 +269,7 @@ public final class StartActivity extends Activity {
 
     private void saveProblem(String why) {
         page.message("The save folder cannot be used", why, true);
-        if (Environment.isExternalStorageManager()) {
+        if (Folders.allFiles(this)) {
             page.buttons("Try again", (Runnable) this::look, "Close", (Runnable) this::finish);
         } else {
             page.buttons("Allow file access", (Runnable) this::allowFiles, "Try again", (Runnable) this::look, "Close", (Runnable) this::finish);
@@ -273,6 +277,10 @@ public final class StartActivity extends Activity {
     }
 
     private void allowFiles() {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, 29);
+            return;
+        }
         try {
             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                     Uri.parse("package:" + getPackageName())));

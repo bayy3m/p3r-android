@@ -30,7 +30,10 @@ public final class PickGuide extends Activity {
         }
         String why;
         try (InputStream in = getContentResolver().openInputStream(data.getData())) {
-            byte[] json = in.readNBytes(LARGEST + 1);
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[65536];
+            for (int n; buf.size() <= LARGEST && (n = in.read(chunk)) > 0; ) buf.write(chunk, 0, n);
+            byte[] json = buf.toByteArray();
             if (json.length > LARGEST) throw new IOException("it is larger than 64 MB");
             why = new GuideFiles(this, Logic.titleId()).add(json, String.valueOf(data.getData().getLastPathSegment()));
             if (why == null) GuideFiles.followDate();

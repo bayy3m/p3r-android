@@ -9,5 +9,5 @@ if [ -f Cargo.toml ]; then
 fi
 "$CMAKE_BIN/cmake" -S native -B "$out" -G Ninja -DPython3_EXECUTABLE="$PY" -DP3R_RUST_LIB="$lib" \
   -DCMAKE_MAKE_PROGRAM="$CMAKE_BIN/ninja" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=33 -DCMAKE_BUILD_TYPE=RelWithDebInfo >/dev/null
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=29 -DCMAKE_BUILD_TYPE=RelWithDebInfo >/dev/null
 "$CMAKE_BIN/ninja" -k 0 -C "$out" "${@:-nxhost}"

@@ -56,7 +56,7 @@ final class SaveKeeper {
                 Wire.record("folder_save", launcher.getString("folder_save_" + id, "")),
                 Wire.record("save_dir", settings.file(Settings.APP).getString("save_dir", "")),
                 Wire.record("migrated", launcher.getString("save_migrated@" + id, "")),
-                Wire.record("all_files", Environment.isExternalStorageManager()));
+                Wire.record("all_files", Folders.allFiles(context)));
     }
 
     /** What a start found. */
@@ -101,7 +101,7 @@ final class SaveKeeper {
 
     private File exports() {
         File download = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        if (Environment.isExternalStorageManager() && download != null) return download;
+        if (Folders.allFiles(context) && download != null) return download;
         return Folders.made(new File(Folders.root(context), "exports"));
     }
 

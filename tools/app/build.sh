@@ -10,7 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"; out="$(cd "$(dirname "$2")" && pwd)/$(bas
 cd "$here/../.."; . ./env.sh; cd legacy/android/app
 # Gradle updates an APK in place and leaves holes in it: always write a new one
 for d in build/outputs/apk build/intermediates/apk build/intermediates/incremental/packageRelease; do if [ -d "$d" ]; then rm -r "$d"; fi; done
-./gradlew assembleRelease -PappVersion="$1" -PupdateRepo=ducvd89/p3r-android -Pdebug="${P3R_DEBUG:-0}"
+./gradlew assembleRelease -PappVersion="$1" -PupdateRepo="${GITHUB_REPOSITORY:-}" -Pdebug="${P3R_DEBUG:-0}"
 apk=$(ls "$PWD"/build/outputs/apk/release/*.apk); cd "$here/../.."
 key=${P3R_KEY:-../work/signing/release}
 if [ ! -f "$key/p3r-android-release.p12" ]; then cp "$apk" "$out"; echo "signed with the debug key: no release key in $key"; exit; fi

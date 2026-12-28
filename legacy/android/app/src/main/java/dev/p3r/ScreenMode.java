@@ -40,13 +40,20 @@ final class ScreenMode implements DisplayManager.DisplayListener {
         stage = new Stage(game);
     }
 
+    /** Immersive sticky untuk Android 10 (5894 = enam flag SYSTEM_UI). */
+    @SuppressWarnings("deprecation")
+    static void hideBars29(Window w) {
+        w.getDecorView().setSystemUiVisibility(5894);
+    }
+
     void window() {
         Window w = game.getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        w.setDecorFitsSystemWindows(false);
+        if (android.os.Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
         WindowManager.LayoutParams p = w.getAttributes();
-        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        p.preferMinimalPostProcessing = true;
+        p.layoutInDisplayCutoutMode = android.os.Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (android.os.Build.VERSION.SDK_INT >= 30) p.preferMinimalPostProcessing = true;
         w.setAttributes(p);
         orientation();
     }
@@ -54,6 +61,10 @@ final class ScreenMode implements DisplayManager.DisplayListener {
     /** The system bars hide again each time the window has the focus. */
     void focused() {
         Window w = game.getWindow();
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            hideBars29(w);
+            return;
+        }
         WindowInsetsController c = w.getInsetsController();
         if (c != null) {
             c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -74,7 +85,7 @@ final class ScreenMode implements DisplayManager.DisplayListener {
 
     /** A TV gets a picture of at most 1080 lines, which its hardware scales up. */
     void surface(SurfaceHolder holder) {
-        Display d = game.getDisplay();
+        Display d = game.getWindowManager().getDefaultDisplay();
         if (d == null || role(d) != Role.TV) return;
         Display.Mode mode = d.getMode();
         int w = mode.getPhysicalWidth(), h = mode.getPhysicalHeight();
@@ -135,7 +146,7 @@ final class ScreenMode implements DisplayManager.DisplayListener {
     }
 
     private int displayId() {
-        Display d = game.getDisplay();
+        Display d = game.getWindowManager().getDefaultDisplay();
         return d == null ? Display.DEFAULT_DISPLAY : d.getDisplayId();
     }
 
@@ -185,12 +196,12 @@ final class ScreenMode implements DisplayManager.DisplayListener {
     }
 
     private void turned() {
-        Display d = game.getDisplay();
+        Display d = game.getWindowManager().getDefaultDisplay();
         if (d != null) Host.motionRotation(d.getRotation());
     }
 
     private void deadline() {
-        Display d = game.getDisplay();
+        Display d = game.getWindowManager().getDefaultDisplay();
         Host.presentationDeadlineSet(d == null ? 0 : d.getPresentationDeadlineNanos());
     }
 

@@ -343,6 +343,7 @@ final class Controllers implements InputManager.InputDeviceListener {
     }
 
     private void startMotion(InputDevice d) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
         SensorManager m = d.getSensorManager();
         Sensor a = m.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), g = m.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         if (a == null || g == null) return;

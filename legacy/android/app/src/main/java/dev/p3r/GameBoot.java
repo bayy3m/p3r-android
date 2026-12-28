@@ -35,7 +35,7 @@ final class GameBoot {
 
     GameBoot(Context c, Settings settings) {
         this.c = c.getApplicationContext();
-        shownOn = c instanceof Activity a ? a.getDisplay() : null;
+        shownOn = c instanceof Activity a ? a.getWindowManager().getDefaultDisplay() : null;
         this.settings = settings;
     }
 

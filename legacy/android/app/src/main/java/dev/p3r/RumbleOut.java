@@ -41,7 +41,8 @@ public final class RumbleOut {
     private boolean ticking, muted, running;
 
     RumbleOut(Context c) {
-        Vibrator v = c.getSystemService(VibratorManager.class).getDefaultVibrator();
+        Vibrator v = android.os.Build.VERSION.SDK_INT >= 31 ? c.getSystemService(VibratorManager.class).getDefaultVibrator()
+                : c.getSystemService(Vibrator.class);
         phone = v.hasVibrator() ? v : null;
     }
 
@@ -66,8 +67,8 @@ public final class RumbleOut {
             InputDevice d = InputDevice.getDevice(id);
             int p = Host.devicePlayer(id);
             if (d == null || p < 0 || p >= PLAYERS) continue;
-            VibratorManager own = d.getVibratorManager();
-            to[p] = own.getVibratorIds().length > 0 ? own.getDefaultVibrator() : p == 0 ? phone : null;
+            Vibrator own = android.os.Build.VERSION.SDK_INT >= 31 ? d.getVibratorManager().getDefaultVibrator() : d.getVibrator();
+            to[p] = own.hasVibrator() ? own : p == 0 ? phone : null;
             gain[p] = GAIN[pads.rumbleLevel(d)];
         }
         for (int p = 0; p < PLAYERS; p++) set(p, to[p], gain[p]);

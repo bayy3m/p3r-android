@@ -71,7 +71,7 @@ unsafe impl Send for Sem {}
 unsafe impl Sync for Sem {}
 
 unsafe extern "C" {
-    fn sem_clockwait(sem: *mut libc::sem_t, clock: libc::clockid_t, abs: *const libc::timespec) -> c_int;
+    fn sem_timedwait_monotonic_np(s: *mut libc::sem_t, t: *const libc::timespec) -> c_int;
 }
 
 impl Sem {
@@ -101,7 +101,7 @@ impl Sem {
         let at = now_ns() + ms * 1_000_000;
         let ts = libc::timespec { tv_sec: (at / 1_000_000_000) as _, tv_nsec: (at % 1_000_000_000) as _ };
         // SAFETY: initialized in new; `ts` is an absolute time on the clock named.
-        unsafe { while sem_clockwait(self.0.get(), libc::CLOCK_MONOTONIC, &ts) != 0 && *libc::__errno() == libc::EINTR {} }
+        unsafe { while sem_timedwait_monotonic_np(self.0.get(), &ts) != 0 && *libc::__errno() == libc::EINTR {} }
     }
 }
 impl Drop for Sem {

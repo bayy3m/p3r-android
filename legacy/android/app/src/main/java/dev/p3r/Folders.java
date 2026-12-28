@@ -48,4 +48,9 @@ final class Folders {
         if (in != null) for (File x : in) delete(x);
         f.delete();
     }
+
+    static boolean allFiles(android.content.Context c) {
+        return android.os.Build.VERSION.SDK_INT >= 30 ? android.os.Environment.isExternalStorageManager()
+                : c.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == 0;
+    }
 }

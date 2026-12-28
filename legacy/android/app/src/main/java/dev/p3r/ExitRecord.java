@@ -86,6 +86,7 @@ final class ExitRecord {
     }
 
     private static ApplicationExitInfo exit(Context c, String pid) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null;
         try {
             int id = Integer.parseInt(pid == null ? "" : pid);
             ActivityManager am = c.getSystemService(ActivityManager.class);

@@ -5,13 +5,8 @@ use std::ffi::{c_int, c_long};
 
 unsafe extern "C" {
     // Bionic
-    fn sem_clockwait(s: *mut libc::sem_t, clock: libc::clockid_t, abs: *const libc::timespec) -> c_int;
-    fn pthread_cond_clockwait(
-        cv: *mut libc::pthread_cond_t,
-        mu: *mut libc::pthread_mutex_t,
-        clock: libc::clockid_t,
-        abs: *const libc::timespec,
-    ) -> c_int;
+    fn sem_timedwait_monotonic_np(s: *mut libc::sem_t, t: *const libc::timespec) -> c_int;
+    fn pthread_cond_timedwait_monotonic_np(c: *mut libc::pthread_cond_t, m: *mut libc::pthread_mutex_t, t: *const libc::timespec) -> c_int;
 }
 
 #[unsafe(no_mangle)]
@@ -36,7 +31,7 @@ pub unsafe extern "C" fn plat_sem_wait_ns(s: *mut libc::sem_t, ns: i64) -> c_int
     loop {
         let r = match &deadline {
             None => libc::sem_wait(s),
-            Some(t) => sem_clockwait(s, libc::CLOCK_MONOTONIC, t),
+            Some(t) => sem_timedwait_monotonic_np(s, t),
         };
         if r == 0 {
             return 0;
@@ -64,7 +59,7 @@ pub unsafe extern "C" fn plat_cond_timedwait_rel(
 ) -> c_int {
     let rel = (*rel).tv_sec as u64 * 1_000_000_000 + (*rel).tv_nsec as u64;
     let t = timespec(plat_abs_time().saturating_add(rel));
-    pthread_cond_clockwait(cv, mu, libc::CLOCK_MONOTONIC, &t)
+    pthread_cond_timedwait_monotonic_np(cv, mu, &t)
 }
 
 #[cfg(test)]
