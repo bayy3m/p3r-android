@@ -71,7 +71,7 @@ jobs:
           add_library(probe SHARED probe.cpp ${ADT}/src/driver.cpp)
           target_include_directories(probe PRIVATE ${ADT}/include ${ADT} ${R}/dm/third_party/vulkan-headers/include)
           target_link_libraries(probe bypass android log dl)
-          add_library(hook_impl SHARED ${ADT}/src/hook/hook_impl.cpp ${R}/android/host/adreno_binder_compat.c)
+          add_library(hook_impl SHARED ${ADT}/src/hook/hook_impl.cpp ${R}/android/host/adreno_binder_compat.c c11shim.c)
           target_include_directories(hook_impl PRIVATE ${ADT}/include)
           target_link_options(hook_impl PRIVATE -Wl,-z,global -Wl,--exclude-libs,ALL)
           set_target_properties(hook_impl PROPERTIES CXX_VISIBILITY_PRESET hidden)
@@ -80,6 +80,49 @@ jobs:
           target_include_directories(main_hook PRIVATE ${ADT}/include)
           target_link_options(main_hook PRIVATE -Wl,-z,global)
           target_link_libraries(main_hook hook_impl)
+          EOF
+          cat > probe/c11shim.c <<'EOF'
+          #include <pthread.h>
+          #include <sched.h>
+          #include <stdint.h>
+          #include <stdlib.h>
+          /* C11 threads untuk Android 10 (baru ada di libc Android 11). 0 = sukses, 2 = gagal. */
+          #define E __attribute__((visibility("default")))
+          #define R(x) ((x) == 0 ? 0 : 2)
+          typedef int (*start_t)(void *);
+          struct boot { start_t f; void *a; };
+          static void *run(void *p) { struct boot b = *(struct boot *)p; free(p); return (void *)(intptr_t)b.f(b.a); }
+          E void call_once(pthread_once_t *o, void (*f)(void)) { pthread_once(o, f); }
+          E int mtx_init(pthread_mutex_t *m, int type) {
+            pthread_mutexattr_t a;
+            pthread_mutexattr_init(&a);
+            pthread_mutexattr_settype(&a, (type & 2) ? PTHREAD_MUTEX_RECURSIVE : PTHREAD_MUTEX_NORMAL);
+            return R(pthread_mutex_init(m, &a));
+          }
+          E int mtx_lock(pthread_mutex_t *m) { return R(pthread_mutex_lock(m)); }
+          E int mtx_unlock(pthread_mutex_t *m) { return R(pthread_mutex_unlock(m)); }
+          E void mtx_destroy(pthread_mutex_t *m) { pthread_mutex_destroy(m); }
+          E int cnd_init(pthread_cond_t *c) { return R(pthread_cond_init(c, 0)); }
+          E int cnd_signal(pthread_cond_t *c) { return R(pthread_cond_signal(c)); }
+          E int cnd_broadcast(pthread_cond_t *c) { return R(pthread_cond_broadcast(c)); }
+          E int cnd_wait(pthread_cond_t *c, pthread_mutex_t *m) { return R(pthread_cond_wait(c, m)); }
+          E void cnd_destroy(pthread_cond_t *c) { pthread_cond_destroy(c); }
+          E int thrd_create(pthread_t *t, start_t f, void *a) {
+            struct boot *b = malloc(sizeof *b);
+            if (!b) return 2;
+            b->f = f;
+            b->a = a;
+            if (pthread_create(t, 0, run, b)) { free(b); return 2; }
+            return 0;
+          }
+          E int thrd_join(pthread_t t, int *res) {
+            void *r;
+            if (pthread_join(t, &r)) return 2;
+            if (res) *res = (int)(intptr_t)r;
+            return 0;
+          }
+          E pthread_t thrd_current(void) { return pthread_self(); }
+          E void thrd_yield(void) { sched_yield(); }
           EOF
           cat > probe/probe.cpp <<'EOF'
           #include <jni.h>
@@ -233,9 +276,14 @@ jobs:
               own.mkdirs();
               File alt = new File(own, "libvulkan_freedreno.so");
               if (alt.isFile()) Files.copy(alt.toPath(), new File(drv, alt.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
-              Files.write(out.toPath(), ("Probe v3, driver: " + (alt.isFile() ? "folder driver/, " + alt.length() + " byte" : "27.0.0-R4") + "\n").getBytes(), StandardOpenOption.APPEND);
+              Files.write(out.toPath(), ("Probe v4, driver: " + (alt.isFile() ? "folder driver/, " + alt.length() + " byte" : "27.0.0-R4") + "\n").getBytes(), StandardOpenOption.APPEND);
               System.loadLibrary("probe");
               run(out.getPath(), getApplicationInfo().nativeLibraryDir + "/", drv.getPath() + "/", getCacheDir().getPath() + "/");
+              StringBuilder log = new StringBuilder("\n--- log ---\n");
+              BufferedReader r = new BufferedReader(new InputStreamReader(new ProcessBuilder("logcat", "-d", "--pid=" + android.os.Process.myPid()).start().getInputStream()));
+              for (String l; (l = r.readLine()) != null; )
+                if (l.matches(".*(hook_|custom driver|cannot locate|dlopen failed|MESA|freedreno|Turnip).*")) log.append(l + "\n");
+              Files.write(out.toPath(), log.toString().getBytes(), StandardOpenOption.APPEND);
               view.setText(read(out));
             }
           }
@@ -254,6 +302,7 @@ jobs:
           "$re" --dyn-syms -W "$so" > syms.txt
           if grep -E ' android_get_exported_namespace$' syms.txt; then exit 1; fi
           grep -q hook_android_dlopen_ext syms.txt
+          grep -q ' mtx_init$' syms.txt
       - uses: actions/upload-artifact@v5
         with:
           name: p3r-probe-apk
