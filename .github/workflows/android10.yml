@@ -1,0 +1,192 @@
+name: Build P3R Android 10 (tahap C)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
+    - name: Pastikan secret keystore ada
+      run: |
+        test -n "$KS" && test -n "$PW" || { echo "::error::Isi secret KEYSTORE_B64 dan KEYSTORE_PASSWORD dulu"; exit 1; }
+      env:
+        KS: ${{ secrets.KEYSTORE_B64 }}
+        PW: ${{ secrets.KEYSTORE_PASSWORD }}
+    - name: Pasang SDK, NDK, CMake, dan target Rust
+      run: |
+        sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$sdk" --licenses >/dev/null || true
+        "$sdk" "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
+        rustup target add aarch64-linux-android
+        cargo fetch --locked
+    - name: Terapkan patch Android 10
+      run: |
+        cat > legacy/android/host/c11_threads_compat.c <<'EOF'
+        #include <pthread.h>
+        #include <sched.h>
+        #include <stdint.h>
+        #include <stdlib.h>
+        /* C11 threads untuk Android 10 (baru ada di libc Android 11). 0 = sukses, 2 = gagal. */
+        #define E __attribute__((visibility("default")))
+        #define R(x) ((x) == 0 ? 0 : 2)
+        typedef int (*start_t)(void *);
+        struct boot { start_t f; void *a; };
+        static void *run(void *p) { struct boot b = *(struct boot *)p; free(p); return (void *)(intptr_t)b.f(b.a); }
+        E void call_once(pthread_once_t *o, void (*f)(void)) { pthread_once(o, f); }
+        E int mtx_init(pthread_mutex_t *m, int type) {
+          pthread_mutexattr_t a;
+          pthread_mutexattr_init(&a);
+          pthread_mutexattr_settype(&a, (type & 2) ? PTHREAD_MUTEX_RECURSIVE : PTHREAD_MUTEX_NORMAL);
+          return R(pthread_mutex_init(m, &a));
+        }
+        E int mtx_lock(pthread_mutex_t *m) { return R(pthread_mutex_lock(m)); }
+        E int mtx_unlock(pthread_mutex_t *m) { return R(pthread_mutex_unlock(m)); }
+        E void mtx_destroy(pthread_mutex_t *m) { pthread_mutex_destroy(m); }
+        E int cnd_init(pthread_cond_t *c) { return R(pthread_cond_init(c, 0)); }
+        E int cnd_signal(pthread_cond_t *c) { return R(pthread_cond_signal(c)); }
+        E int cnd_broadcast(pthread_cond_t *c) { return R(pthread_cond_broadcast(c)); }
+        E int cnd_wait(pthread_cond_t *c, pthread_mutex_t *m) { return R(pthread_cond_wait(c, m)); }
+        E void cnd_destroy(pthread_cond_t *c) { pthread_cond_destroy(c); }
+        E int thrd_create(pthread_t *t, start_t f, void *a) {
+          struct boot *b = malloc(sizeof *b);
+          if (!b) return 2;
+          b->f = f;
+          b->a = a;
+          if (pthread_create(t, 0, run, b)) { free(b); return 2; }
+          return 0;
+        }
+        E int thrd_join(pthread_t t, int *res) {
+          void *r;
+          if (pthread_join(t, &r)) return 2;
+          if (res) *res = (int)(intptr_t)r;
+          return 0;
+        }
+        E pthread_t thrd_current(void) { return pthread_self(); }
+        E void thrd_yield(void) { sched_yield(); }
+        EOF
+        cat > "$RUNNER_TEMP/patch.py" <<'EOF'
+        import pathlib, re
+        A='legacy/android/app/src/main/'; J=A+'java/dev/p3r/'
+        def sub(f,a,b,n=1):
+            p=pathlib.Path(f); s=p.read_text()
+            assert s.count(a)==n,(f,a,s.count(a)); p.write_text(s.replace(a,b))
+        def rx(f,a,b):
+            p=pathlib.Path(f); s,c=re.subn(a,b,p.read_text()); assert c,(f,a); p.write_text(s)
+        SDK='android.os.Build.VERSION.SDK_INT'
+        # build dan native
+        sub('env.sh','aarch64-linux-android33-clang','aarch64-linux-android29-clang')
+        sub('build.sh','-DANDROID_PLATFORM=33','-DANDROID_PLATFORM=29')
+        G='legacy/android/app/build.gradle'
+        sub(G,'minSdk 31','minSdk 29')
+        sub(G,'checkReleaseBuilds false }',"checkReleaseBuilds false; checkOnly 'NewApi'; textReport true; textOutput file('newapi.txt') }")
+        C='native/CMakeLists.txt'
+        sub(C,'adreno_binder_compat.c)','adreno_binder_compat.c ${ROOT}/android/host/c11_threads_compat.c)')
+        sub(C,'target_link_options(hook_impl PRIVATE -Wl,-z,global)','target_link_options(hook_impl PRIVATE -Wl,-z,global -Wl,--exclude-libs,ALL)')
+        for f in ['crates/p3r-host/src/plat/sync.rs','crates/p3r-host/src/audio_out/device.rs']:
+            if f.endswith('sync.rs'):
+                rx(f,r'fn pthread_cond_clockwait\([^)]*\) -> c_int;','fn pthread_cond_timedwait_monotonic_np(c: *mut libc::pthread_cond_t, m: *mut libc::pthread_mutex_t, t: *const libc::timespec) -> c_int;')
+                rx(f,r'pthread_cond_clockwait\((.+?), libc::CLOCK_MONOTONIC, ',r'pthread_cond_timedwait_monotonic_np(\1, ')
+            rx(f,r'fn sem_clockwait\([^)]*\) -> c_int;','fn sem_timedwait_monotonic_np(s: *mut libc::sem_t, t: *const libc::timespec) -> c_int;')
+            rx(f,r'sem_clockwait\((.+?), libc::CLOCK_MONOTONIC, ',r'sem_timedwait_monotonic_np(\1, ')
+        # manifest, updater, terjemahan tanpa vi.bin
+        M=A+'AndroidManifest.xml'
+        rx(M,r'[^\n]*REQUEST_INSTALL_PACKAGES[^\n]*\n','')
+        P=''.join(f'<uses-permission android:name="android.permission.{n}_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    ' for n in ('READ','WRITE'))
+        sub(M,'<application',P+'<application\n        android:requestLegacyExternalStorage="true"')
+        sub('tools/app/build.sh','-PupdateRepo=ducvd89/p3r-android','-PupdateRepo="${GITHUB_REPOSITORY:-}"')
+        sub('tools/app/stage.sh','cp translations/*.bin ','cp translations/README.md ')
+        # Java
+        S=J+'StartActivity.java'; SM=J+'ScreenMode.java'
+        sub(S,'        WindowInsetsController bars = getWindow().getInsetsController();\n',f'        if ({SDK} < 30) {{\n            if (focus) ScreenMode.hideBars29(getWindow());\n            return;\n        }}\n        WindowInsetsController bars = getWindow().getInsetsController();\n')
+        sub(S,'Environment.isExternalStorageManager()','Folders.allFiles(this)')
+        sub(S,'    private void allowFiles() {\n',f'    private void allowFiles() {{\n        if ({SDK} < 30) {{\n            requestPermissions(new String[] {{Manifest.permission.WRITE_EXTERNAL_STORAGE}}, 29);\n            return;\n        }}\n')
+        sub(J+'SaveKeeper.java','Environment.isExternalStorageManager()','Folders.allFiles(context)',2)
+        rx(J+'Folders.java',r'\n}\s*$',f'\n\n    static boolean allFiles(android.content.Context c) {{\n        return {SDK} >= 30 ? android.os.Environment.isExternalStorageManager()\n                : c.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == 0;\n    }}\n}}\n')
+        sub(SM,'w.setDecorFitsSystemWindows(false);',f'if ({SDK} >= 30) w.setDecorFitsSystemWindows(false);')
+        sub(SM,'= WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;',f'= {SDK} >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS\n                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;')
+        sub(SM,'p.preferMinimalPostProcessing = true;',f'if ({SDK} >= 30) p.preferMinimalPostProcessing = true;')
+        sub(SM,'        WindowInsetsController c = w.getInsetsController();\n',f'        if ({SDK} < 30) {{\n            hideBars29(w);\n            return;\n        }}\n        WindowInsetsController c = w.getInsetsController();\n')
+        sub(SM,'    void window() {\n','    /** Immersive sticky untuk Android 10 (5894 = enam flag SYSTEM_UI). */\n    @SuppressWarnings("deprecation")\n    static void hideBars29(Window w) {\n        w.getDecorView().setSystemUiVisibility(5894);\n    }\n\n    void window() {\n')
+        rx(SM,r'game\.getDisplay\(\)','game.getWindowManager().getDefaultDisplay()')
+        sub(J+'MenuActions.java','game.getDisplay()','game.getWindowManager().getDefaultDisplay()')
+        sub(J+'GameBoot.java','a.getDisplay()','a.getWindowManager().getDefaultDisplay()')
+        sub(J+'guide/Stage.java','getWindow().setDecorFitsSystemWindows(false);',f'if ({SDK} >= 30) getWindow().setDecorFitsSystemWindows(false);')
+        R=J+'RumbleOut.java'
+        sub(R,'Vibrator v = c.getSystemService(VibratorManager.class).getDefaultVibrator();',f'Vibrator v = {SDK} >= 31 ? c.getSystemService(VibratorManager.class).getDefaultVibrator()\n                : c.getSystemService(Vibrator.class);')
+        sub(R,'VibratorManager own = d.getVibratorManager();',f'Vibrator own = {SDK} >= 31 ? d.getVibratorManager().getDefaultVibrator() : d.getVibrator();')
+        sub(R,'own.getVibratorIds().length > 0 ? own.getDefaultVibrator()','own.hasVibrator() ? own')
+        sub(J+'Controllers.java','        SensorManager m = d.getSensorManager();\n',f'        if ({SDK} < 31) return;\n        SensorManager m = d.getSensorManager();\n')
+        sub(J+'ExitRecord.java','private static ApplicationExitInfo exit(Context c, String pid) {\n',f'private static ApplicationExitInfo exit(Context c, String pid) {{\n        if ({SDK} < 30) return null;\n')
+        sub(J+'Updates.java','params.setRequireUserAction(',f'if ({SDK} >= 31) params.setRequireUserAction(')
+        sub(J+'guide/PickGuide.java','byte[] json = in.readNBytes(LARGEST + 1);','java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();\n            byte[] chunk = new byte[65536];\n            for (int n; buf.size() <= LARGEST && (n = in.read(chunk)) > 0; ) buf.write(chunk, 0, n);\n            byte[] json = buf.toByteArray();')
+        print('patch Android 10 diterapkan')
+        EOF
+        python3 "$RUNNER_TEMP/patch.py"
+        git diff --stat
+    - name: Ambil komponen biner dari rilis 1.3.2
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        t="$RUNNER_TEMP"
+        gh release download v1.3.2 --repo ducvd89/p3r-android --pattern '*.apk' --dir "$t/rel"
+        apk=$(ls "$t"/rel/*.apk | head -1)
+        echo "01f3ab5d1b59ae5e328f9a94e5e35ab260cc860e88aca44b5e04aa12287663fc  $apk" | sha256sum -c -
+        mkdir -p "$t/bf/jni/arm64-v8a" "$t/spirv"
+        unzip -q -j "$apk" lib/arm64-v8a/libbloodframe.so lib/arm64-v8a/libc++_shared.so -d "$t/bf/jni/arm64-v8a"
+        unzip -q -j "$apk" lib/arm64-v8a/libSPIRV-Tools-shared.so -d "$t/spirv"
+        unzip -q "$apk" 'assets/bloodframe/*' -d "$t/x"
+        mv "$t/x/assets" "$t/bf/assets"
+    - name: Build
+      run: |
+        export P3R_SPIRV="$RUNNER_TEMP/spirv/libSPIRV-Tools-shared.so"
+        export P3R_BLOODFRAME="$RUNNER_TEMP/bf"
+        tools/app/build.sh 1.3.2 "$RUNNER_TEMP/p3r.apk" 2>&1 | tee "$RUNNER_TEMP/build.log"
+    - name: Tanda tangani dengan keystore tetap
+      run: |
+        printf %s "$KS" | base64 -d > "$RUNNER_TEMP/p3r.p12"
+        s="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+        "$s" sign --ks "$RUNNER_TEMP/p3r.p12" --ks-pass env:PW --ks-key-alias p3r --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true "$RUNNER_TEMP/p3r.apk"
+        "$s" verify "$RUNNER_TEMP/p3r.apk"
+        rm "$RUNNER_TEMP/p3r.p12"
+      env:
+        KS: ${{ secrets.KEYSTORE_B64 }}
+        PW: ${{ secrets.KEYSTORE_PASSWORD }}
+    - name: Periksa simbol Android 11 dan hook
+      run: |
+        re="$(ls "$ANDROID_HOME"/ndk/28.2.13676358/toolchains/llvm/prebuilt/*/bin/llvm-readelf)"
+        for so in build/app/jniLibs/arm64-v8a/*.so; do
+          if "$re" --dyn-syms -W "$so" | grep -E 'UND .*@LIBC_[R-Z]'; then echo "::error::$so butuh Android 11+"; exit 1; fi
+        done
+        "$re" --dyn-syms -W build/app/jniLibs/arm64-v8a/libhook_impl.so > "$RUNNER_TEMP/syms.txt"
+        if grep -qE ' android_get_exported_namespace$' "$RUNNER_TEMP/syms.txt"; then exit 1; fi
+        grep -q ' mtx_init$' "$RUNNER_TEMP/syms.txt"
+    - name: Laporan lint NewApi
+      run: |
+        ./gradlew lintRelease -PappVersion=1.3.2 || true
+        { echo "## Lint NewApi"; echo '```'; grep -E 'NewApi|errors|No issues' newapi.txt | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      working-directory: legacy/android/app
+      continue-on-error: true
+    - uses: actions/upload-artifact@v5
+      with:
+        name: p3r-android10-apk
+        path: ${{ runner.temp }}/p3r.apk
+        if-no-files-found: error
+    - name: Simpan source hasil patch ke branch android10
+      run: |
+        git config user.name "github-actions"
+        git config user.email "github-actions@users.noreply.github.com"
+        git checkout -B android10
+        git add -u && git add legacy/android/host/c11_threads_compat.c
+        git commit -m "Port Android 10: minSdk 29, monotonic waits, hook exports, C11 threads shim, API guards"
+        git push -f origin android10
+      continue-on-error: true
